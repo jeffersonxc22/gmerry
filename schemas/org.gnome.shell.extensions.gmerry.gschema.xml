@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.gmerry" path="/org/gnome/shell/extensions/gmerry/">
+    <key name="gap" type="i">
+      <range min="0" max="64"/>
+      <default>12</default>
+      <summary>Gap</summary>
+      <description>Folga em px nas bordas e entre janelas.</description>
+    </key>
+    <key name="animation-duration" type="i">
+      <range min="0" max="1000"/>
+      <default>250</default>
+      <summary>Duração da animação</summary>
+      <description>Duração da animação em ms; 0 desliga a animação.</description>
+    </key>
+    <key name="tile-on-startup" type="b">
+      <default>true</default>
+      <summary>Tiling ao habilitar</summary>
+      <description>Tiling ligado sempre que a extensão é habilitada (login ou recarga).</description>
+    </key>
+    <key name="toggle-tiling" type="as">
+      <default><![CDATA[['<Super>t']]]></default>
+      <summary>Ligar e desligar o tiling</summary>
+    </key>
+  </schema>
+</schemalist>

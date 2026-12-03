@@ -1,0 +1,9 @@
+{
+    "uuid": "gmerry@jeffersonxc22",
+    "name": "GMerry",
+    "description": "Tiling BTree automático com gaps, animação e Monocle.",
+    "settings-schema": "org.gnome.shell.extensions.gmerry",
+    "shell-version": ["51"],
+    "session-modes": ["user", "unlock-dialog"],
+    "version": 1
+}
