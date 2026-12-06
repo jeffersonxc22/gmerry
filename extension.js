@@ -329,8 +329,12 @@ export default class GMerry extends Extension {
                         this._jumped.set(seq, this._last.get(seq));
                     schedule();
                 },
-                'grab-op-end', () => {
+                // Super+arrastar chega como MOVING_UNCONSTRAINED.
+                'grab-op-end', (_display, _win, op) => {
+                    const win = this._grabbed;
                     this._grabbed = null;
+                    if (win && [Meta.GrabOp.MOVING, Meta.GrabOp.MOVING_UNCONSTRAINED].includes(op))
+                        guard(() => this._drop(win));
                     schedule();
                 },
                 'workareas-changed', settle, this);
@@ -602,10 +606,31 @@ export default class GMerry extends Extension {
         const other = wins[(i + step + wins.length) % wins.length];
         if (other === win)
             return;
+        this._exchange(win, other);
+        this._schedule();
+    }
+
+    _exchange(win, other) {
         const [a, b] = [this._rank(win), this._rank(other)];
         this._order.set(win.get_stable_sequence(), b);
         this._order.set(other.get_stable_sequence(), a);
-        this._schedule();
+    }
+
+    // Janela solta com o ponteiro sobre a vaga de outra do grupo: trocam de
+    // lugar. Fora de qualquer vaga, volta para a dela. Quem chama reparte.
+    _drop(win) {
+        if (!this._eligible(win) || maximized(win))
+            return;
+        const key = this._key(win);
+        if (this._monocle.has(key))
+            return; // todas as vagas são a área inteira
+        const [x, y] = global.get_pointer();
+        const other = this._groups().get(key).find(w => {
+            const r = this._last.get(w.get_stable_sequence());
+            return w !== win && r && x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height;
+        });
+        if (other)
+            this._exchange(win, other);
     }
 
     // Maximizada de verdade só desmaximiza: senão não haveria atalho para

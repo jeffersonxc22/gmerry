@@ -61,6 +61,7 @@ gsettings set org.gnome.mutter edge-tiling false
 | **Super+T** | desliga o tiling | liga o tiling |
 | **Super+F** | alterna o Monocle do grupo; numa janela maximizada de verdade, desmaximiza | maximizar nativo, com gap |
 | **Super+Esquerda/Direita** | troca a janela em foco com a anterior ou a próxima | metades nativas do GNOME |
+| **Arrastar a janela** (Super+arrastar ou pela barra de título) | solta sobre a vaga de outra, as duas trocam de lugar; fora de uma vaga, volta para a dela | move, nativo |
 
 Super+T é da extensão e pode ser trocado nas preferências. Super+F e
 Super+Esquerda/Direita são os atalhos de janela das Configurações do GNOME
@@ -157,7 +158,7 @@ sessão.
   Muffin.
 
 **Arrastar:** soltar uma janela sobre a vaga de outra troca as duas de lugar;
-solta fora de uma vaga, ela volta para a dela. Só nesta versão.
+solta fora de uma vaga, ela volta para a dela, como no GNOME.
 
 **Duas cópias:** o `cinnamon/extension.js` é uma cópia adaptada do
 `extension.js` e do `btree.js` da raiz. Uma correção de tiling feita na raiz
