@@ -505,6 +505,8 @@ class GMerry {
     _eligible(win) {
         return win.get_window_type() === Meta.WindowType.NORMAL &&
             !win.get_transient_for() &&
+            // Launcher: sem layer-shell no Muffin chega como janela normal; fica solta.
+            win.get_wm_class() !== 'vicinae' &&
             // allows_resize() é falso em toda janela maximizada, que fica no grupo.
             (win.allows_resize() || maximized(win)) &&
             !win.is_skip_taskbar() &&
@@ -694,10 +696,17 @@ function init(meta) {
     gmerry = new GMerry(meta);
 }
 
+// O launcher não aparece na lista de janelas do painel: ela pergunta ao
+// Main.isInteresting, e no Wayland não há como o Vicinae pedir skip-taskbar.
+let isInteresting = null;
+
 function enable() {
+    isInteresting = Main.isInteresting;
+    Main.isInteresting = win => win.get_wm_class() !== 'vicinae' && isInteresting(win);
     gmerry.enable();
 }
 
 function disable() {
     gmerry.disable();
+    Main.isInteresting = isInteresting;
 }
