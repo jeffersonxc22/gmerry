@@ -92,6 +92,8 @@ apps libadwaita".
   cada login.
 - A extensão sobrescreve um método interno do Shell (`_updateRegions`) para
   reservar os gaps. Por isso declara suporte a uma versão do GNOME por vez.
+- Um app cujo tamanho mínimo é maior que a vaga dele não encolhe e fica
+  sobreposto às vizinhas.
 
 ## Testes
 

@@ -20,6 +20,7 @@
 // Specs: docs/designs/tiling-btree-gnome.md e docs/designs/gmerry.md.
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
@@ -31,6 +32,13 @@ import {btreeRects} from './btree.js';
 
 const KEYS = ['gap', 'animation-duration', 'tile-on-startup', 'toggle-tiling'];
 const ANIMATE_SCALE = true; // false: só desliza a posição (plano B da spec)
+const SETTLE_DELAY = 500; // ms
+const BOUNCE_MAX = 6; // trocas de monitor da mesma janela...
+const BOUNCE_WINDOW = 2e6; // ...neste intervalo (µs) antes de a trava agir
+// No primeiro bloqueio depois do login o Shell desliga e religa a extensão
+// (rebase das que saem do modo user); ordem, Monocle e ligado/desligado
+// atravessam esse disable/enable aqui. Num login novo o módulo recarrega vazio.
+let kept = null;
 const SWAP = {'toggle-tiled-left': -1, 'toggle-tiled-right': 1};
 const SIDES = ['top', 'bottom', 'left', 'right'];
 
@@ -47,6 +55,10 @@ function strutSide(m, x1, y1, x2, y2) {
 
 // Inclui a meia maximização das metades nativas (só na vertical).
 const maximized = win => win.maximized_horizontally || win.maximized_vertically;
+// Em todas as áreas sem escolha do usuário: pedido pelo app, ou monitor não
+// primário com workspaces-only-on-primary (o Mutter a põe em todas as áreas).
+const allAreas = win => win.is_always_on_all_workspaces() ||
+    (Meta.prefs_get_workspaces_only_on_primary() && !win.is_on_primary_monitor());
 const same = (a, b) => a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
 
 // Todo tratador passa por aqui: uma exceção vai para o log e deixa as janelas
@@ -88,21 +100,25 @@ export default class GMerry extends Extension {
 
         // Estado só em memória, por número de criação da janela (inteiro), para
         // não prender a janela fechada.
-        this._order = new Map(); // seq -> número de ordem (troca de lugar)
+        this._order = kept?.order ?? new Map(); // seq -> número de ordem (troca de lugar)
         this._drawn = new Set(); // seq das janelas que já desenharam
         this._requested = new Map(); // seq -> último retângulo pedido
         this._pending = new Map(); // seq -> onde aparecia antes do pedido (null: não animar)
         this._fresh = new Set(); // seq das janelas que o Shell está animando
         this._animated = new Set(); // atores com animação nossa em curso
-        this._monocle = new Set(); // chaves dos grupos em Monocle; sobrevive ao Super+T
+        this._monocle = kept?.monocle ?? new Set(); // chaves dos grupos em Monocle; sobrevive ao Super+T
+        this._bounces = new Map(); // seq -> {since, n}: trocas de monitor recentes
         this._grabbed = null;
         this._later = 0;
+        this._settle = 0;
         this._on = false;
 
         this._addIndicator();
         Main.wm.addKeybinding('toggle-tiling', settings, Meta.KeyBindingFlags.IGNORE_AUTOREPEAT, Shell.ActionMode.NORMAL,
             () => guard(() => this._toggle(!this._on)));
-        if (!settings.get_boolean('tile-on-startup'))
+        const on = kept?.on ?? settings.get_boolean('tile-on-startup');
+        kept = null;
+        if (!on)
             return;
         // Dono é a extensão: se o usuário ligar e desligar antes do fim do
         // início, o _setTiling(false) desfaz esta escuta e o desligado vale.
@@ -118,10 +134,11 @@ export default class GMerry extends Extension {
         // Destruir o indicador também desfaz a escuta de bloqueio, que é dele.
         this._indicator.destroy();
         this._indicator = this._switch = this._icon = this._tiledIcon = this._monocleIcon = null;
+        kept = {order: this._order, monocle: this._monocle, on: this._on};
         this._setTiling(false);
         this._settings.disconnectObject(this);
         this._settings = null;
-        this._order = this._drawn = this._requested = this._pending = this._fresh = this._animated = this._monocle = null;
+        this._order = this._drawn = this._requested = this._pending = this._fresh = this._animated = this._monocle = this._bounces = null;
         this._injections.clear();
         this._injections = null;
         this._destroyStrips(); // removeChrome já pede o recálculo dos struts
@@ -232,26 +249,48 @@ export default class GMerry extends Extension {
         this._switch?.setToggleState(on);
         this._syncIcon();
         const schedule = () => this._schedule();
+        // Desbloqueio, retomada e hotplug mudam monitores e área útil em rajada
+        // (a dock, extensão só do modo user, volta alguns quadros depois); repartir
+        // no meio pede janelas altas demais, que o Mutter empurra para o monitor
+        // vizinho. Reparte uma vez só, SETTLE_DELAY depois do último evento.
+        // shortcut: espera fixa (a Dhruva volta em ~30 ms medidos); se uma dock demorar mais, esperar a área útil assentar
+        const settle = () => {
+            if (this._later)
+                global.compositor.get_laters().remove(this._later);
+            if (this._settle)
+                GLib.source_remove(this._settle);
+            this._later = 0;
+            this._settle = GLib.timeout_add(GLib.PRIORITY_DEFAULT, SETTLE_DELAY, () => {
+                this._settle = 0;
+                schedule();
+                return GLib.SOURCE_REMOVE;
+            });
+        };
         if (on) {
             for (const [name, step] of Object.entries(SWAP))
                 Meta.keybindings_set_custom_handler(name, (_display, win) => guard(() => this._swap(win, step)));
             Meta.keybindings_set_custom_handler('toggle-maximized', (_display, win) => guard(() => this._toggleMonocle(win)));
             global.display.connectObject(
-                'window-created', (_display, win) => guard(() => this._track(win, false)),
+                'window-created', (_display, win) => guard(() => {
+                    // shortcut: log temporário do bug das janelas novas, remover depois de medir
+                    console.log(`gmerry-diag: window-created ${win.get_stable_sequence()} ${win.get_wm_class()} ${win.get_monitor()}`);
+                    this._track(win, false);
+                }),
                 'grab-op-begin', (_display, win) => {
                     this._grabbed = win;
                     if (win)
                         this._pending.delete(win.get_stable_sequence());
                 },
-                'window-entered-monitor', (_display, _monitor, win) => win !== this._grabbed && schedule(),
+                // Sozinho (janela levada a outro monitor) reparte na hora; na rajada, _schedule espera o settle.
+                'window-entered-monitor', (_display, _monitor, win) => win !== this._grabbed && !this._bounced(win) && schedule(),
                 'grab-op-end', () => {
                     this._grabbed = null;
                     schedule();
                 },
-                'workareas-changed', schedule,
+                'workareas-changed', settle,
                 'notify::focus-window', () => guard(() => this._syncIcon()), this);
-            Main.layoutManager.connectObject('monitors-changed', schedule, this);
-            Main.sessionMode.connectObject('updated', schedule, this); // desbloqueio
+            Main.layoutManager.connectObject('monitors-changed', settle, this);
+            Main.sessionMode.connectObject('updated', settle, this);
             // As janelas que já existem contam como desenhadas; a ordem das que
             // fecharam com o tiling desligado é descartada.
             const alive = new Set();
@@ -270,7 +309,9 @@ export default class GMerry extends Extension {
             Meta.keybindings_set_custom_handler(name, null); // devolve ao Mutter
         if (this._later)
             global.compositor.get_laters().remove(this._later);
-        this._later = 0;
+        if (this._settle)
+            GLib.source_remove(this._settle);
+        this._later = this._settle = 0;
         global.display.disconnectObject(this);
         Main.layoutManager.disconnectObject(this);
         Main.sessionMode.disconnectObject(this);
@@ -289,7 +330,21 @@ export default class GMerry extends Extension {
         this._requested.clear();
         this._pending.clear();
         this._fresh.clear();
+        this._bounces.clear();
         this._grabbed = null;
+    }
+
+    // Trava de pingue-pongue: um app maior que a vaga é empurrado pelo Mutter
+    // para o monitor vizinho, o que reparte e pode empurrá-lo de volta, sem fim.
+    // Passado o limite, a troca de monitor dele deixa de repartir.
+    _bounced(win) {
+        const seq = win.get_stable_sequence();
+        const now = GLib.get_monotonic_time();
+        const b = this._bounces.get(seq);
+        if (b && now - b.since < BOUNCE_WINDOW)
+            return ++b.n > BOUNCE_MAX;
+        this._bounces.set(seq, {since: now, n: 1});
+        return false;
     }
 
     _track(win, drawn) {
@@ -319,7 +374,13 @@ export default class GMerry extends Extension {
         // Nunca pedir tamanho a uma janela que ainda não desenhou.
         const actor = win.get_compositor_private();
         actor.connectObject('first-frame', () => {
+            // shortcut: log temporário do bug das janelas novas, remover depois de medir
+            console.log(`gmerry-diag: first-frame ${seq} ${win.get_wm_class()} ${win.get_monitor()}`);
             actor.disconnectObject(this);
+            // Aberta maximizada: entra na divisão. A maximizada depois pelo
+            // usuário não passa por aqui.
+            if (maximized(win))
+                win.unmaximize();
             this._drawn.add(seq);
             this._fresh.add(seq); // o Shell anima a abertura
             schedule();
@@ -332,7 +393,7 @@ export default class GMerry extends Extension {
         win.disconnectObject(this);
         actor?.disconnectObject(this);
         this._animated.delete(actor);
-        for (const state of [this._order, this._drawn, this._requested, this._pending, this._fresh])
+        for (const state of [this._order, this._drawn, this._requested, this._pending, this._fresh, this._bounces])
             state.delete(seq);
         if (this._grabbed === win)
             this._grabbed = null;
@@ -342,7 +403,7 @@ export default class GMerry extends Extension {
     _schedule() {
         // Bloqueada, a dock some e a área útil muda; repartir aí moveria todas
         // as janelas duas vezes a cada bloqueio.
-        if (!this._on || this._later || Main.sessionMode.isLocked)
+        if (!this._on || this._later || this._settle || Main.sessionMode.isLocked)
             return;
         this._later = global.compositor.get_laters().add(Meta.LaterType.BEFORE_REDRAW, () => {
             this._later = 0; // depois de um erro, só o próximo evento tenta de novo
@@ -359,9 +420,9 @@ export default class GMerry extends Extension {
             !win.is_skip_taskbar() &&
             !win.minimized &&
             !win.is_fullscreen() &&
-            (win.is_always_on_all_workspaces() || win.get_workspace()) &&
+            (allAreas(win) || win.get_workspace()) &&
             // Fixada pelo usuário em todas as áreas: fica solta.
-            (win.is_always_on_all_workspaces() || !win.is_on_all_workspaces()) &&
+            (allAreas(win) || !win.is_on_all_workspaces()) &&
             this._drawn.has(win.get_stable_sequence());
     }
 
@@ -388,7 +449,7 @@ export default class GMerry extends Extension {
     }
 
     _key(win) {
-        const ws = win.is_always_on_all_workspaces() ? 'all' : win.get_workspace().index();
+        const ws = allAreas(win) ? 'all' : win.get_workspace().index();
         return `${ws}:${win.get_monitor()}`;
     }
 
@@ -415,11 +476,15 @@ export default class GMerry extends Extension {
         const last = this._requested.get(seq);
         // Maximizada guarda o lugar por baixo; um app que recusou o tamanho não
         // recebe o mesmo pedido de novo enquanto continuar onde foi posto.
+        // Com outro pedido ainda em curso, a moldura atual não basta: o pedido velho
+        // chegaria depois e, maior que a área útil, o Mutter empurra a janela de monitor.
         if (maximized(win) || win === this._grabbed ||
-            same(frame, rect) || (last && same(last, rect) && frame.x === rect.x && frame.y === rect.y))
+            (same(frame, rect) && (!last || same(last, rect))) ||
+            (last && same(last, rect) && frame.x === rect.x && frame.y === rect.y))
             return;
         this._requested.set(seq, rect);
-        this._pending.set(seq, this._fresh.has(seq) ? null : this._visual(win));
+        // Já no lugar (só cobre um pedido velho em curso): nada a animar.
+        this._pending.set(seq, this._fresh.has(seq) || same(frame, rect) ? null : this._visual(win));
         win.move_resize_frame(true, rect.x, rect.y, rect.width, rect.height);
     }
 
@@ -442,6 +507,10 @@ export default class GMerry extends Extension {
     // aparecia antes do pedido. Nunca agenda recálculo.
     _moved(win) {
         const seq = win.get_stable_sequence();
+        // Pedido atendido por inteiro: deixa de contar como pedido em curso.
+        const last = this._requested.get(seq);
+        if (last && same(win.get_frame_rect(), last))
+            this._requested.delete(seq);
         if (!this._pending.has(seq))
             return;
         const from = this._pending.get(seq);

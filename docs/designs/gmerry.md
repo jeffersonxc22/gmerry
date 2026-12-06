@@ -109,6 +109,8 @@ Schema `org.gnome.shell.extensions.gmerry`, caminho `/org/gnome/shell/extensions
 - **Schema compilado velho.** Depois de um `git pull` que acrescente chave, sem rodar o `install.sh`. Coberto pela conferência de chaves no `enable()` e pela conferência de data no `verify.sh`.
 - **Indicador acessível na tela de bloqueio.** Coberto pelas três medidas da seção 4; conferido no passo 6, inclusive no caso "desligar o tiling e depois bloquear".
 - **Conflito de Super+T.** Se outro atalho usa a tecla, `addKeybinding` não avisa. O `verify.sh` confere só o `toggle-above`, que é o conflito que este trabalho cria; outros conflitos não são procurados.
+- **Correções de 2026-12-03 (uso com vários monitores).** Com `workspaces-only-on-primary`, o Mutter põe a janela de um monitor não primário em todas as áreas, e o tiling a tratava como fixada pelo usuário: ela agora entra no tiling, num grupo `all:<monitor>` que não muda com a área ativa. Janela nova que abre já maximizada é desmaximizada no primeiro quadro, para entrar na divisão; a maximizada depois pelo usuário continua maximizada.
+- **Correções de 2026-12-04 (retomada e desbloqueio).** Desbloqueio, `monitors-changed` e `workareas-changed` repartem uma vez só, 500 ms depois do último evento, e nada reparte no meio da rajada: antes, repartir sem a dock pedia janelas altas demais e o Mutter as empurrava de monitor. Ordem, Monocle e ligado/desligado atravessam o disable/enable que o Shell faz no primeiro bloqueio. Uma janela que troca de monitor mais de 6 vezes em 2 s deixa de disparar repartição. Fica em aberto: a espera é fixa; uma dock que volte depois de 500 ms causa dois ajustes.
 
 ## Implementation Plan
 
