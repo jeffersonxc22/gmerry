@@ -156,6 +156,9 @@ sessão.
 - Meta+Cima/Baixo e o encaixe ao arrastar a janela até a borda continuam do
   Muffin.
 
+**Arrastar:** soltar uma janela sobre a vaga de outra troca as duas de lugar;
+solta fora de uma vaga, ela volta para a dela. Só nesta versão.
+
 **Duas cópias:** o `cinnamon/extension.js` é uma cópia adaptada do
 `extension.js` e do `btree.js` da raiz. Uma correção de tiling feita na raiz
 precisa ser repetida nele. O cabeçalho dele guarda o hash da base; o comando
