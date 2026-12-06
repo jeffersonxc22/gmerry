@@ -108,12 +108,30 @@ export default class GMerry extends Extension {
         this._animated = new Set(); // atores com animação nossa em curso
         this._monocle = kept?.monocle ?? new Set(); // chaves dos grupos em Monocle; sobrevive ao Super+T
         this._bounces = new Map(); // seq -> {since, n}: trocas de monitor recentes
+        this._last = new Map(); // seq -> retângulo onde a janela foi posta por último
+        this._jumped = new Map(); // seq -> de onde a janela veio ao trocar de monitor
         this._grabbed = null;
         this._later = 0;
         this._settle = 0;
         this._on = false;
 
         this._addIndicator();
+        // Fora de _setTiling: o ícone acompanha a janela maximizada também com o
+        // tiling desligado. Dono é o indicador: some com ele no disable.
+        this._focus = global.display.focus_window;
+        this._prevFocus = null;
+        this._focusAt = 0;
+        this._full = this._announce = false;
+        global.display.connectObject('notify::focus-window', () => guard(() => {
+            // Histórico curto do foco: _follow precisa saber quem tinha o foco ao ser movida.
+            this._prevFocus = this._focus;
+            this._focus = global.display.focus_window;
+            this._focusAt = GLib.get_monotonic_time();
+            this._syncIcon();
+        }), this._indicator);
+        // Maximizar e restaurar passam por aqui; a troca de foco não avisa.
+        global.window_manager.connectObject('size-changed', () => guard(() => this._syncIcon(true)), this._indicator);
+        this._syncIcon();
         Main.wm.addKeybinding('toggle-tiling', settings, Meta.KeyBindingFlags.IGNORE_AUTOREPEAT, Shell.ActionMode.NORMAL,
             () => guard(() => this._toggle(!this._on)));
         const on = kept?.on ?? settings.get_boolean('tile-on-startup');
@@ -133,12 +151,12 @@ export default class GMerry extends Extension {
         Main.layoutManager.disconnectObject(this);
         // Destruir o indicador também desfaz a escuta de bloqueio, que é dele.
         this._indicator.destroy();
-        this._indicator = this._switch = this._icon = this._tiledIcon = this._monocleIcon = null;
+        this._indicator = this._switch = this._icon = this._tiledIcon = this._monocleIcon = this._focus = this._prevFocus = null;
         kept = {order: this._order, monocle: this._monocle, on: this._on};
         this._setTiling(false);
         this._settings.disconnectObject(this);
         this._settings = null;
-        this._order = this._drawn = this._requested = this._pending = this._fresh = this._animated = this._monocle = this._bounces = null;
+        this._order = this._drawn = this._requested = this._pending = this._fresh = this._animated = this._monocle = this._bounces = this._last = this._jumped = null;
         this._injections.clear();
         this._injections = null;
         this._destroyStrips(); // removeChrome já pede o recálculo dos struts
@@ -168,24 +186,43 @@ export default class GMerry extends Extension {
         syncLock();
     }
 
-    // Vela inteira: a janela em foco ocupa a área toda (Monocle do grupo ou
-    // maximizada de verdade); só com o tiling ligado. Sem indicador (disable), nada.
-    _syncIcon() {
+    // Vela inteira: a janela em foco ocupa a área toda (maximizada de verdade ou,
+    // com o tiling ligado, Monocle do grupo). Sem indicador (disable), nada.
+    _syncIcon(announce = false) {
         if (!this._icon)
             return;
+        announce ||= this._announce;
+        this._announce = false;
         const win = global.display.focus_window;
         // _key só em janela elegível: a de fora pode não ter área de trabalho.
-        const full = this._on && win && (maximized(win) || (this._eligible(win) && this._monocle.has(this._key(win))));
+        const full = !!win && (maximized(win) || (this._on && this._eligible(win) && this._monocle.has(this._key(win))));
         this._icon.gicon = full ? this._monocleIcon : this._tiledIcon;
         this._icon.opacity = this._on ? 255 : 128;
+        if (announce && this._on && full !== this._full)
+            Main.osdWindowManager.showAll(full ? this._monocleIcon : this._tiledIcon, full ? 'Monocle' : 'Tiling');
+        this._full = full;
+    }
+
+    // A janela em foco mandada a outra área de trabalho leva o usuário junto.
+    // Na visão geral não: lá o usuário arrasta janelas entre áreas sem sair dela.
+    _follow(win) {
+        const recent = win === this._prevFocus && GLib.get_monotonic_time() - this._focusAt < 500000;
+        const workspace = win.get_workspace();
+        if ((win === this._focus || recent) && workspace && !workspace.active && !Main.overview.visible) {
+            // Como o Shell faz ao levar a janela: ela fica parada enquanto as áreas deslizam.
+            Main.wm._workspaceAnimation.movingWindow = win;
+            workspace.activate_with_focus(win, global.get_current_time());
+        }
     }
 
     // Atalho e interruptor: bloqueada, nada muda, mesmo que a barra apareça.
     _toggle(on) {
-        if (Main.sessionMode.isLocked)
+        if (Main.sessionMode.isLocked) {
             this._switch.setToggleState(this._on);
-        else
-            this._setTiling(on);
+            return;
+        }
+        this._setTiling(on);
+        Main.osdWindowManager.showAll(this._tiledIcon, this._on ? 'Tiling ligado' : 'Tiling desligado');
     }
 
     _destroyStrips() {
@@ -260,6 +297,7 @@ export default class GMerry extends Extension {
             if (this._settle)
                 GLib.source_remove(this._settle);
             this._later = 0;
+            this._jumped.clear(); // na rajada a origem pode ser de um monitor que sumiu
             this._settle = GLib.timeout_add(GLib.PRIORITY_DEFAULT, SETTLE_DELAY, () => {
                 this._settle = 0;
                 schedule();
@@ -282,13 +320,20 @@ export default class GMerry extends Extension {
                         this._pending.delete(win.get_stable_sequence());
                 },
                 // Sozinho (janela levada a outro monitor) reparte na hora; na rajada, _schedule espera o settle.
-                'window-entered-monitor', (_display, _monitor, win) => win !== this._grabbed && !this._bounced(win) && schedule(),
+                'window-entered-monitor', (_display, _monitor, win) => {
+                    if (win === this._grabbed || this._bounced(win))
+                        return;
+                    // O Mutter teleporta a janela para o outro monitor: a animação parte de onde ela estava.
+                    const seq = win.get_stable_sequence();
+                    if (this._last.has(seq))
+                        this._jumped.set(seq, this._last.get(seq));
+                    schedule();
+                },
                 'grab-op-end', () => {
                     this._grabbed = null;
                     schedule();
                 },
-                'workareas-changed', settle,
-                'notify::focus-window', () => guard(() => this._syncIcon()), this);
+                'workareas-changed', settle, this);
             Main.layoutManager.connectObject('monitors-changed', settle, this);
             Main.sessionMode.connectObject('updated', settle, this);
             // As janelas que já existem contam como desenhadas; a ordem das que
@@ -298,6 +343,7 @@ export default class GMerry extends Extension {
                 this._track(win, true);
                 alive.add(win.get_stable_sequence());
             }
+            this._syncIcon(); // de novo: _eligible só vale depois do _track
             for (const seq of this._order.keys()) {
                 if (!alive.has(seq))
                     this._order.delete(seq);
@@ -331,6 +377,8 @@ export default class GMerry extends Extension {
         this._pending.clear();
         this._fresh.clear();
         this._bounces.clear();
+        this._last.clear();
+        this._jumped.clear();
         this._grabbed = null;
     }
 
@@ -352,7 +400,8 @@ export default class GMerry extends Extension {
         const schedule = () => this._schedule();
         // Restaurada, desmaximizada ou fora da tela cheia: o Shell anima essa
         // janela, então o próximo retângulo dela vai sem animação nossa.
-        const fresh = restored => {
+        const fresh = (restored, announce = false) => {
+            this._announce ||= announce; // no Wayland o size-changed chega depois do _relayout
             if (restored)
                 this._fresh.add(seq);
             schedule();
@@ -361,11 +410,11 @@ export default class GMerry extends Extension {
             'unmanaging', () => guard(() => this._untrack(win)),
             'size-changed', () => guard(() => this._moved(win)),
             'position-changed', () => guard(() => this._moved(win)),
-            'workspace-changed', schedule,
+            'workspace-changed', () => { guard(() => this._follow(win)); schedule(); },
             'notify::minimized', () => fresh(!win.minimized),
             'notify::fullscreen', () => fresh(!win.is_fullscreen()),
-            'notify::maximized-horizontally', () => fresh(!win.maximized_horizontally),
-            'notify::maximized-vertically', () => fresh(!win.maximized_vertically),
+            'notify::maximized-horizontally', () => fresh(!win.maximized_horizontally, true),
+            'notify::maximized-vertically', () => fresh(!win.maximized_vertically, true),
             this);
         if (drawn) {
             this._drawn.add(seq);
@@ -393,7 +442,7 @@ export default class GMerry extends Extension {
         win.disconnectObject(this);
         actor?.disconnectObject(this);
         this._animated.delete(actor);
-        for (const state of [this._order, this._drawn, this._requested, this._pending, this._fresh, this._bounces])
+        for (const state of [this._order, this._drawn, this._requested, this._pending, this._fresh, this._bounces, this._last, this._jumped])
             state.delete(seq);
         if (this._grabbed === win)
             this._grabbed = null;
@@ -474,6 +523,9 @@ export default class GMerry extends Extension {
         const seq = win.get_stable_sequence();
         const frame = win.get_frame_rect();
         const last = this._requested.get(seq);
+        const jumped = this._jumped.get(seq);
+        this._jumped.delete(seq);
+        this._last.set(seq, rect);
         // Maximizada guarda o lugar por baixo; um app que recusou o tamanho não
         // recebe o mesmo pedido de novo enquanto continuar onde foi posto.
         // Com outro pedido ainda em curso, a moldura atual não basta: o pedido velho
@@ -484,7 +536,7 @@ export default class GMerry extends Extension {
             return;
         this._requested.set(seq, rect);
         // Já no lugar (só cobre um pedido velho em curso): nada a animar.
-        this._pending.set(seq, this._fresh.has(seq) || same(frame, rect) ? null : this._visual(win));
+        this._pending.set(seq, this._fresh.has(seq) || same(frame, rect) ? null : jumped ?? this._visual(win));
         win.move_resize_frame(true, rect.x, rect.y, rect.width, rect.height);
     }
 
@@ -570,6 +622,7 @@ export default class GMerry extends Extension {
         const key = this._key(win);
         if (!this._monocle.delete(key))
             this._monocle.add(key);
+        this._announce = true; // o aviso sai no _syncIcon do próximo _relayout
         this._schedule();
     }
 }

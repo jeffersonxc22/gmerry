@@ -28,6 +28,10 @@ A vela mostra o estado: em três painéis, o tiling está repartindo; inteira, a
 janela em foco está em Monocle ou maximizada; apagado, o tiling está desligado.
 O menu do ícone tem o interruptor "Tiling" e as "Preferências".
 
+Ligar, desligar e alternar o Monocle mostram um aviso passageiro na tela.
+Com o tiling ligado, a janela em foco mandada a outra área de trabalho leva
+você junto, e a mandada a outro monitor desliza até a vaga nova.
+
 ## Instalar
 
 ```sh
@@ -117,6 +121,45 @@ gsettings set org.gnome.shell disable-user-extensions true
 
 A extensão só declara suporte a um GNOME novo depois de a conferência no Shell
 isolado ser repetida nele.
+
+## Cinnamon
+
+A pasta `cinnamon/` tem uma versão do GMerry para o Cinnamon, com o mesmo
+uuid e o mesmo tiling, gaps, animação e Monocle.
+
+```sh
+cinnamon/install.sh
+```
+
+O `install.sh` liga a pasta em
+`~/.local/share/cinnamon/extensions/gmerry@jeffersonxc22` e habilita a
+extensão. O Cinnamon a carrega na hora, sem novo login.
+
+- **Meta+T** liga e desliga o tiling e mostra um aviso na tela.
+- Com o tiling ligado, **Meta+Esquerda/Direita** trocam a janela de lugar e
+  **Meta+F** alterna o Monocle. Desligado, os três voltam ao nativo.
+- O **ícone no painel** mostra o estado, como no GNOME: apagado com o tiling
+  desligado, cheio quando a janela em foco ocupa a área toda. É o primeiro
+  da área direita do painel. Clicar nele liga e desliga o tiling. Não tem menu.
+- Avisos, foco seguindo a janela e deslize entre monitores: como no GNOME.
+- Os valores são fixos no código: gap de 12 px, animação de 250 ms. Não há
+  tela de preferências.
+
+**Recuperação:** se o Cinnamon cair por causa da extensão, num terminal de
+texto (Ctrl+Alt+F3) apague o link
+`~/.local/share/cinnamon/extensions/gmerry@jeffersonxc22` e entre de novo na
+sessão.
+
+**Limitações:**
+
+- Conferido só no Cinnamon 6.8, em Wayland.
+- Meta+Cima/Baixo e o encaixe ao arrastar a janela até a borda continuam do
+  Muffin.
+
+**Duas cópias:** o `cinnamon/extension.js` é uma cópia adaptada do
+`extension.js` e do `btree.js` da raiz. Uma correção de tiling feita na raiz
+precisa ser repetida nele. O cabeçalho dele guarda o hash da base; o comando
+de lá lista o que falta portar.
 
 ## Licença
 

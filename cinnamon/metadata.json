@@ -1,0 +1,10 @@
+{
+    "uuid": "gmerry@jeffersonxc22",
+    "name": "GMerry",
+    "description": "Tiling BTree automático com gaps, animação e Monocle.",
+    "cinnamon-version": [
+        "6.8"
+    ],
+    "version": 1,
+    "url": "https://github.com/jeffersonxc22/gmerry"
+}

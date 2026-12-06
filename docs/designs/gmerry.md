@@ -72,7 +72,8 @@ Schema `org.gnome.shell.extensions.gmerry`, caminho `/org/gnome/shell/extensions
 
 - Um `PanelMenu.Button` com um `St.Icon` (`style_class: 'system-status-icon'`, `gicon` carregado de `icons/gmerry-symbolic.svg` na pasta da extensão). O ícone é desenho próprio de um barco a vela, de uma cor; nenhuma arte de One Piece.
 - Tiling desligado: `icon.opacity = 128`; ligado: `255`.
-- Com o tiling ligado e a janela em foco ocupando a área toda (grupo em Monocle ou janela maximizada de verdade), o ícone passa a `icons/gmerry-monocle-symbolic.svg` (vela inteira); nos demais casos, `icons/gmerry-symbolic.svg` (vela em três painéis).
+- Com a janela em foco ocupando a área toda (janela maximizada de verdade ou, com o tiling ligado, grupo em Monocle), o ícone passa a `icons/gmerry-monocle-symbolic.svg` (vela inteira); nos demais casos, `icons/gmerry-symbolic.svg` (vela em três painéis).
+- Aviso na tela, foco seguindo a janela e deslize entre monitores: ver "Acréscimos depois da revisão" em [gmerry-cinnamon.md](gmerry-cinnamon.md).
 - Menu: um `PopupSwitchMenuItem` "Tiling" e o item "Preferências" (`this.openPreferences()`).
 - Fonte única do estado: `_setTiling(on)` ajusta o interruptor e a opacidade; o sinal `toggled` do interruptor chama `_setTiling(state)`.
 - A extensão continua habilitada na tela de bloqueio (`unlock-dialog`), porque o Shell, ao desabilitá-la, apagaria a ordem das janelas e os grupos em Monocle, que só existem em memória. O Shell não esconde no bloqueio os itens que uma extensão põe na barra; a extensão o faz:
